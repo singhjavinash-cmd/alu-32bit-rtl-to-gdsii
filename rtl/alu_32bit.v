@@ -72,6 +72,22 @@ module alu_32bit #(
         endcase
     end
 
+    // Balanced 3-level reduction tree for zero flag + parallel SUB equality check
+    wire [7:0] zero_nibble;
+    wire [1:0] zero_half;
+    wire       zero_comb;
+
+    genvar i;
+    generate
+        for (i = 0; i < 8; i = i + 1) begin : gen_zero_tree
+            assign zero_nibble[i] = |alu_comb[i*4 +: 4];
+        end
+    endgenerate
+
+    assign zero_half[0] = |zero_nibble[3:0];
+    assign zero_half[1] = |zero_nibble[7:4];
+    assign zero_comb    = (ctrl_reg == 4'b0001) ? (a_reg == b_reg) : ~(|zero_half);
+
     // Register outputs and flags
     always @(posedge clk) begin
         if (!rst_n) begin
@@ -82,7 +98,7 @@ module alu_32bit #(
             negative <= 1'b0;
         end else begin
             result   <= alu_comb;
-            zero     <= (alu_comb == {WIDTH{1'b0}});
+            zero     <= zero_comb;
             carry    <= carry_comb;
             overflow <= ovf_comb;
             negative <= alu_comb[WIDTH-1];

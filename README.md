@@ -1,41 +1,52 @@
-# 32-Bit Registered ALU — Complete RTL-to-GDSII ASIC Flow (SKY130A)
+# 32-Bit ALU — RTL-to-GDSII ASIC Physical Design Flow (SKY130A)
 
-End-to-end ASIC implementation of a 2-stage registered 32-bit RV32I-style ALU from Verilog RTL and SystemVerilog verification to a DRC-clean, LVS-clean, antenna-clean GDSII layout using **OpenLane** and the **SkyWater 130nm (`sky130_fd_sc_hd`) PDK**.
+End-to-end RTL-to-GDSII ASIC implementation of a registered 32-bit Arithmetic Logic Unit (ALU) targeting the **SkyWater 130 nm (`sky130A` / `sky130_fd_sc_hd`)** open-source PDK using **OpenLane (Yosys, OpenROAD, OpenSTA, Magic, Netgen, KLayout)**.
 
-![32-Bit ALU Final GDSII Layout](docs/alu_gds.png)
+## Architecture & Verification
+- **Datapath:** 32-bit registered inputs (`a_in`, `b_in`, `alu_ctrl`) and outputs (`result`, `zero`, `carry`, `overflow`, `negative`) with active-low synchronous reset (`rst_n`).
+- **11 Operations:** `ADD`, `SUB`, `AND`, `OR`, `XOR`, `NOR`, `SLL`, `SRL`, `SRA`, `SLT`, `SLTU`.
+- **Timing-Optimized Zero Flag (`run4`):** Replaced the synthesized 7-stage serial `or4` cascade with an explicit **balanced 3-level nibble reduction tree** (`or4` -> `or4` -> `nor2`) and parallel `SUB` equality check (`a_reg == b_reg`), reducing worst-case `SS` setup violation by **89.7%** (`-2.32 ns` -> `-0.24 ns`).
+- **Functional Verification:** Self-checking SystemVerilog testbench (`tb/alu_32bit_tb.sv`) verified with Icarus Verilog (**114 / 114 PASS, 0 FAIL**).
 
-## Architecture & RTL Highlights
-- **2-Stage Registered Boundary:** Input operands (`a_in`, `b_in`, `alu_ctrl`) and outputs (`result`, `zero`, `carry`, `overflow`, `negative`) are registered on `posedge clk` with active-low synchronous reset (`rst_n`), isolating internal ALU timing to clean Reg-to-Reg paths.
-- **11 Operations:** `ADD`, `SUB`, `AND`, `OR`, `XOR`, `NOR`, `SLL`, `SRL`, `SRA`, `SLT` (signed), `SLTU` (unsigned).
-- **Synthesis-Friendly RTL:** Default assignments in combinational logic guarantee zero inferred latches; Yosys automatically merges duplicate `result[31]` and `negative` registers (`104` RTL FFs -> `103` mapped `dfxtp_2` FFs).
-- **Functional Verification:** `114 / 114` test cases passed (`PASS = 114 | FAIL = 0`) using Icarus Verilog (`iverilog -g2012 -Wall`) against a self-checking SystemVerilog testbench (`tb/alu_32bit_tb.sv`).
+## Final Routed GDSII Layout (`SKY130A`)
+![32-bit ALU SKY130A GDSII Layout](docs/alu_gds.png)
 
-## 7-Stage Physical Design Flow Summary (`run1`)
+## Iterative Physical Design & PPA Optimization (`run1` -> `run4`)
+All runs were signed off against the exact same **`10.0 ns` (100 MHz)** signoff constraint (`constraints/alu_32bit.sdc`) with multi-corner parasitic extraction (`min`, `nom`, `max` RCX).
 
-| Stage | Tool(s) | Verified Signoff Metrics |
-|---|---|---|
-| **1. Logic Synthesis** | Yosys + ABC | `1,688` generic -> `1,306` SKY130A cells (`103` DFFs, `0` latches); Pre-layout area: `12,505.74 µm²` |
-| **2. Floorplan & PDN** | OpenROAD | Die: `177.745 × 188.465 µm` (`33,499 µm²` / `0.0335 mm²`); Core: `27,629 µm²` (`45%` target util); `61` rows, `122` endcaps, `378` tapcells |
-| **3. Placement** | RePLAce + OpenDP | Global overflow: `0.0992`; `1,318` instances resized; Detailed max displacement: `0.0 µm`; HPWL: `33,798.4 µm`; `0` slew/cap/fanout DRVs |
-| **4. Clock Tree Synthesis** | TritonCTS | `103` sinks, `9` clock buffers, max depth `3` levels; Physical skew: `50 ps` (`0.27 ns` setup skew incl. uncertainty/CRPR); `0` hold violations; Post-CTS area: `12,942 µm²` (`47%` util) |
-| **5. Routing** | FastRoute + TritonRoute | Global route overflow: `0 / 0 / 0` (`27.40%` track usage); Total wirelength: `41,274 µm` (`met1`: `18,247 µm`, `met2`: `18,119 µm`, `met3`: `3,190 µm`, `met4`: `1,715 µm`, `met5`: `0 µm`); Total vias: `10,763` |
-| **6. Signoff STA & Power** | OpenRCX + OpenSTA | Target `10 ns` (`100 MHz`): **TT** `+3.85 ns` setup (`Fmax = 162.6 MHz`), `1.33 mW`; **FF** `+5.91 ns` setup, `1.54 mW`; **SS (max RCX)** `-2.32 ns` (`Fmax = 81.2 MHz`), `1.06 mW`; **Hold:** `+0.29` to `+0.31 ns` (All corners MET) |
-| **7. Physical Signoff** | Magic, KLayout, Netgen | Magic DRC: `0`; KLayout DRC: `0`; Netgen LVS: `0` errors; Pin & Net Antenna violations: `0`; Final GDSII: `4.24 MB` |
+| Metric | `run1` (Baseline `AREA 0`) | `run2` (`DELAY 4` + 5ns PnR) | `run3` (`DELAY 4` + 4ns PnR) | **`run4` (Zero-Tree + Ant Fix)** |
+| :--- | :--- | :--- | :--- | :--- |
+| **SS Setup WNS (`max-RCX`)** | `-2.32 ns` | `-0.96 ns` | `-0.88 ns` | **`-0.24 ns`** |
+| **SS Setup WNS (`min-RCX`)** | — | — | — | **`+0.03 ns` (MET)** |
+| **Worst-Case $F_{max}$ (`SS`, 100°C)** | `81.2 MHz` | `91.2 MHz` | `91.9 MHz` | ****97.7 MHz**** *(+20.3%)* |
+| **Die Area** | `0.0335 mm²` | `0.0448 mm²` | `0.0448 mm²` | `0.0465 mm²` |
+| **Standard Cells** | `1,306` | `1,525` | `1,525` | `1,602` |
+| **Total Wirelength / Vias** | `41.27 mm` / `10,763` | `57.49 mm` / `13,176` | `57.34 mm` / `13,144` | `61.57 mm` / `13,887` |
+| **Typical Power (`TT`, 25°C)** | `1.33 mW` | `1.47 mW` | `1.47 mW` | `1.57 mW` |
+| **Magic DRC / KLayout DRC** | `0 / 0` | `0 / 0` | `0 / 0` | **`0 / 0`** |
+| **LVS / Antenna Violations** | `0 / 0` | `0 / 0` | `0 / 2` *(net ant)* | **`0 / 0`** |
 
-## Multi-Corner Signoff STA & Power Breakdown (`10 ns` Target Clock)
+## Final Physical Signoff Summary (`run4`)
+- **All-Corner Timing Closure:** **100% clean across `TT` / `FF` / `SS` at `95 MHz`** (and **`100 MHz` closed** on `TT`, `FF`, and `SS min-RCX`), with **0 hold violations** across all corners (`+0.15 ns` min-RCX / `+0.16 ns` max-RCX).
+- **Physical Verification:** **0 Magic DRC**, **0 KLayout DRC**, **LVS Clean (`1,804 / 1,804` nets matched)**, **0 Pin / 0 Net Antenna violations** (`GRT_REPAIR_ANTENNAS: true`, `GRT_ANT_ITERS: 10`).
 
-| PVT Corner | Setup Slack (`nom RCX`) | Hold Slack | Effective `Fmax` | Total Power | Leakage Power |
-|---|---|---|---|---|---|
-| **Typical (`TT`, 25°C, 1.8V)** | `+3.85 ns` (MET) | `+0.30 ns` (MET) | **`162.6 MHz`** | `1.33 mW` | `9.05 nW` |
-| **Fastest (`FF`, -40°C, 1.95V)** | `+5.91 ns` (MET) | `+0.29 ns` (MET) | `> 200 MHz` | `1.54 mW` | `12.9 nW` |
-| **Slowest (`SS`, 100°C, 1.6V)** | `-2.23 ns` (`-2.32 ns` max RCX) | `+0.31 ns` (MET) | **`81.2 MHz`** | `1.06 mW` | `8.59 µW` |
+### Multi-Corner STA & Power (`run4` @ `10.0 ns` Signoff SDC)
+
+| PVT Corner | Setup Slack (`nom-RCX`) | Hold Slack (`nom-RCX`) | $F_{max}$ | Total Power | Leakage |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Typical (`TT`, 25°C, 1.80V)** | `+4.86 ns` (MET) | `+0.39 ns` (MET) | **194.6 MHz** | `1.57 mW` | `10.9 nW` |
+| **Fastest (`FF`, -40°C, 1.95V)** | `+6.27 ns` (MET) | `+0.16 ns` (MET) | **268.1 MHz** | `1.81 mW` | `17.3 nW` |
+| **Slowest (`SS`, 100°C, 1.60V)** | `-0.10 ns` (VIOLATED) (`-0.24 ns` max-RCX) | `+1.03 ns` (MET) | **97.7 MHz** | `1.25 mW` | `10.0 µW` |
 
 ## Repository Structure
 ```text
-├── rtl/alu_32bit.v          # 32-bit registered ALU RTL
-├── tb/alu_32bit_tb.sv       # Self-checking SystemVerilog testbench (114/114 PASS)
-├── config.json              # OpenLane SKY130A flow configuration
-└── docs/alu_gds.png         # Final routed GDSII layout view
+├── rtl/alu_32bit.v              # 32-bit registered ALU RTL (balanced zero-flag tree)
+├── tb/alu_32bit_tb.sv           # Self-checking SystemVerilog testbench (114/114 PASS)
+├── constraints/
+│   ├── alu_32bit.sdc            # 100 MHz (10.0 ns) signoff timing constraints
+│   └── alu_32bit_pnr.sdc        # Over-constrained 4.5 ns PnR optimization constraints
+├── config.json                  # OpenLane SKY130A flow configuration (run4)
+└── docs/alu_gds.png             # Final routed GDSII layout view
 ```
 
 ## Quick Reproduction
@@ -45,6 +56,11 @@ mkdir -p build
 iverilog -g2012 -Wall -o build/alu_sim rtl/alu_32bit.v tb/alu_32bit_tb.sv
 vvp build/alu_sim
 
-# 2. OpenLane RTL-to-GDSII Flow (inside OpenLane Docker)
-flow.tcl -design . -tag run1
+# 2. OpenLane RTL-to-GDSII Flow (Docker)
+docker run --rm -it \
+  -v "$(pwd):/work" \
+  -v "$HOME/.volare:/root/.volare" \
+  -w /work \
+  efabless/openlane:latest \
+  flow.tcl -design /work -tag run4 -overwrite
 ```
